@@ -1,0 +1,45 @@
+{
+  "name": "dsh-plugin-library",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness 插件库：实时拉取社区插件索引（awesome / npm / GitHub topic），支持搜索、分类、兼容信息与一键安装命令。",
+  "license": "MIT",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "files": [
+    "src",
+    "client",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client/bundle.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "node --check src/index.js && node --check src/sync.js && node --check client/index.js",
+    "build:client": "node scripts/build-client.mjs",
+    "sync": "node scripts/sync-cli.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.5",
+    "dsh": ">=0.2.0"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "cordis-plugin",
+    "plugin-library",
+    "plugin-marketplace"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}

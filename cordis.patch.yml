@@ -1,0 +1,9 @@
+# dsh-plugin-library bundle patch: contributes the plugin row into the host
+# composition when this package is installed via `dsh plugin add`.
+#
+# The plugin is HOST-PLANE: it serves a real-time plugin index over a
+# webServer prefix route and its client half registers a settings section.
+
+- insert:
+    - id: plugin-library
+      name: 'dsh-plugin-library'
