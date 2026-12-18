@@ -5,6 +5,7 @@
  *
  * Real-time sources (all optional, failures are isolated per source):
  *   - awesome: dshmarket.com/index.json (Awesome DSH Plugin curated index)
+ *   - yuyu:    fan-geo.com 鱼鱼市场 index (format=1, git 源带固定 commit / npm 源)
  *   - npm:     registry.npmjs.org search keywords:dsh-plugin
  *   - github:  api.github.com search topic:dsh-plugin (optional GITHUB_TOKEN)
  *
@@ -26,6 +27,11 @@ const AWESOME_URLS = [
   'https://dshmarket.com/index.json',
   'https://awesome-dsh-plugin.com/index.json',
 ]
+/** 鱼鱼市场预置索引源（与 @yuyu/plugin-market 的 cordis.patch.yml 保持一致）。 */
+const YUYU_INDEX_URLS = [
+  'https://fan-geo.com/private-idx-c313ab939797161134412515e07558ebd4ae6fc0/index.json',
+]
+const YUYU_COLLECTION_LABELS = { self: '鱼鱼自研', curated: '鱼鱼精选' }
 const NPM_SEARCH_URL = 'https://registry.npmjs.org/-/v1/search'
 const GITHUB_SEARCH_URL = 'https://api.github.com/search/repositories'
 
@@ -50,7 +56,7 @@ const CATEGORY_LABELS = {
 
 /** Ordered rules: first match wins. */
 const CATEGORY_RULES = [
-  ['market', /\b(market|marketplace|plugin[- ]?manager|directory|store|registry)\b|插件市场|市场|插件管理|目录/],
+  ['market', /\b(market|marketplace|plugin[- ]?manager|directory|store|registry)\b|插件市场|市场|插件管理|插件目录/],
   ['memory', /\b(memory|context|recall|mem0|memos|rag|knowledge)\b|记忆|上下文|知识库/],
   ['usage', /\b(cost|token|usage|billing|balance|budget|meter)\b|费用|用量|计费|余额/],
   ['vision', /\b(vision|image|ocr|screenshot|multimodal|describe[- ]?image|modlens)\b|视觉|识图|图片|多模态/],
@@ -98,6 +104,29 @@ function parseRepo(input) {
   return undefined
 }
 
+/** Normalize a git URL to `host/path` (lowercase, no protocol, no .git suffix). */
+function normalizeGitUrl(input) {
+  if (typeof input !== 'string') return ''
+  let s = input.trim().replace(/^git\+/, '').replace(/^ssh:\/\//i, '').replace(/^git@([^:]+):/, '$1/')
+  s = s.replace(/^https?:\/\//i, '').replace(/\.git(#.*)?$/i, '').replace(/\/+$/, '')
+  return s.toLowerCase()
+}
+
+function parseGitSource(src) {
+  if (!src || typeof src !== 'object') return undefined
+  if (src.type !== 'git' || typeof src.url !== 'string' || src.url.trim() === '') return undefined
+  const url = cleanText(src.url)
+  const commit = cleanText(src.commit || src.sha || src.ref || '') || undefined
+  const path = cleanText(src.path || '') || undefined
+  return { url, ...(commit ? { commit } : {}), ...(path ? { path } : {}) }
+}
+
+/** Build the git spec passed to `dsh plugin add`: `<url>#<commit>`. */
+function gitSpec(git) {
+  if (!git || !git.url) return ''
+  return git.commit ? `${git.url}#${git.commit}` : git.url
+}
+
 function inferCategory({ name, description, keywords, topics }) {
   const hay = [
     name || '',
@@ -132,6 +161,7 @@ function normalizeAwesome(raw) {
   const engines = latest.engines && typeof latest.engines === 'object' ? latest.engines : {}
   const sourceType = latest.source && latest.source.type
   const npm = sourceType === 'npm' && name && !name.includes('/') ? name : (sourceType === 'npm' ? name : undefined)
+  const git = parseGitSource(latest.source)
   const keywords = Array.isArray(meta.keywords) ? meta.keywords.map(String) : []
   const category = (typeof meta.category === 'string' && meta.category.trim() !== '')
     ? meta.category.trim()
@@ -144,6 +174,7 @@ function normalizeAwesome(raw) {
     title: cleanText(raw.title) || (repo ? `${repo}#${name}` : name),
     repo,
     npm: npm || undefined,
+    git,
     author: repo ? repo.split('/')[0] : (npm ? npm.split('/')[0].replace(/^@/, '') : ''),
     description: desc,
     category,
@@ -155,7 +186,7 @@ function normalizeAwesome(raw) {
     forks: 0,
     downloads: 0,
     homepage: cleanText(raw.homepage) || (repo ? `https://github.com/${repo}` : undefined),
-    url: repo ? `https://github.com/${repo}` : (raw.homepage || undefined),
+    url: repo ? `https://github.com/${repo}` : (raw.homepage || (git && git.url) || undefined),
     updatedAt: Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000).toISOString() : undefined,
     versions: versions.slice(-5).map((v) => ({
       version: cleanText(v.version) || undefined,
@@ -164,6 +195,73 @@ function normalizeAwesome(raw) {
       publishTimestamp: Number(v.publishTimestamp) || undefined,
     })),
     sources: ['awesome'],
+  }
+}
+
+function normalizeYuyu(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  const name = cleanText(raw.name)
+  if (!name) return undefined
+  const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {}
+  const versions = Array.isArray(raw.versions) ? raw.versions.filter((v) => v && typeof v === 'object') : []
+  const latest = versions[versions.length - 1] || {}
+  const src = latest.source && typeof latest.source === 'object' ? latest.source : {}
+  const git = parseGitSource(src)
+  const repo = parseRepo(raw.repository && raw.repository.url)
+    || parseRepo(raw.homepage)
+    || (git ? parseRepo(git.url) : undefined)
+  const npmName = src.type === 'npm' ? name : undefined
+  const desc = pickDesc(raw.description)
+  if (desc.en && !desc.zh && /[\u4e00-\u9fff]/.test(desc.en)) {
+    desc.zh = desc.en
+    desc.en = ''
+  }
+  const keywords = Array.isArray(meta.keywords) ? meta.keywords.map(String) : []
+  const rawCategory = cleanText(meta.category)
+  const collection = rawCategory && !CATEGORY_LABELS[rawCategory] ? rawCategory : undefined
+  const category = rawCategory && CATEGORY_LABELS[rawCategory]
+    ? rawCategory
+    : inferCategory({ name, description: desc, keywords, topics: [] })
+  const engines = latest.engines && typeof latest.engines === 'object' ? latest.engines : {}
+  const ts = Number(latest.publishTimestamp)
+  const authorRaw = cleanText(meta.author) || cleanText(raw.author)
+  const author = repo
+    ? repo.split('/')[0]
+    : (authorRaw ? authorRaw.split(/[（(·]/)[0].trim() : (npmName ? npmName.split('/')[0].replace(/^@/, '') : ''))
+  let id
+  if (repo) id = repo.toLowerCase()
+  else if (git) id = `git:${normalizeGitUrl(git.url)}`
+  else if (npmName) id = `npm:${npmName.toLowerCase()}`
+  else id = `yuyu:${name.toLowerCase()}`
+  return {
+    id,
+    name,
+    title: cleanText(raw.title) || name,
+    repo,
+    npm: npmName,
+    git,
+    author,
+    description: desc,
+    category,
+    ...(collection ? { collection: { key: collection, label: YUYU_COLLECTION_LABELS[collection] || collection } } : {}),
+    keywords,
+    version: cleanText(latest.version) || undefined,
+    engines: Object.keys(engines).length > 0 ? engines : undefined,
+    license: cleanText(meta.license) || undefined,
+    stars: 0,
+    forks: 0,
+    downloads: 0,
+    homepage: cleanText(raw.homepage) || undefined,
+    url: cleanText(raw.homepage) || (repo ? `https://github.com/${repo}` : (git ? git.url : undefined)),
+    updatedAt: Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000).toISOString() : undefined,
+    versions: versions.slice(-5).map((v) => ({
+      version: cleanText(v.version) || undefined,
+      source: v.source && v.source.type ? String(v.source.type) : undefined,
+      commit: cleanText(v.source && v.source.commit) || undefined,
+      engines: v.engines && typeof v.engines === 'object' ? v.engines : undefined,
+      publishTimestamp: Number(v.publishTimestamp) || undefined,
+    })),
+    sources: ['yuyu'],
   }
 }
 
@@ -254,9 +352,11 @@ function mergePair(a, b) {
     title: a.title || b.title,
     repo: a.repo || b.repo,
     npm: a.npm || b.npm,
+    git: a.git || b.git,
     author: a.author || b.author,
     description: desc,
     category: pickCat,
+    collection: a.collection || b.collection,
     keywords,
     version: (b.version || a.version),
     engines: (b.engines && Object.keys(b.engines).length > 0 ? b.engines : a.engines),
@@ -274,31 +374,74 @@ function mergePair(a, b) {
 
 function finalizeItem(item) {
   const npmCmd = item.npm ? `dsh plugin --profile web add ${item.npm}` : undefined
+  const gitCmd = item.git && item.git.url ? `dsh plugin --profile web add "${gitSpec(item.git)}"` : undefined
   const githubCmd = item.repo ? `dsh plugin --profile web add github:${item.repo}` : undefined
-  const command = npmCmd || githubCmd || ''
+  // Pinned git sources (鱼鱼市场等)优先于未锁定 commit 的 github: 简写
+  const command = npmCmd || gitCmd || githubCmd || ''
   return {
     ...item,
     install: {
       command,
       npm: npmCmd,
+      git: gitCmd,
       github: githubCmd,
     },
   }
 }
 
+/** Keys used to dedupe entries across sources (repo / npm name / git url / id). */
+function itemKeys(item) {
+  const keys = []
+  if (item.id) keys.push(`id:${String(item.id).toLowerCase()}`)
+  if (item.repo) keys.push(`repo:${String(item.repo).toLowerCase()}`)
+  if (item.npm) keys.push(`npm:${String(item.npm).toLowerCase()}`)
+  if (item.git && item.git.url) keys.push(`git:${normalizeGitUrl(item.git.url)}`)
+  return keys
+}
+
 function mergeItems(lists) {
-  const map = new Map()
+  const entries = [] // { item, keys: Set<string>, idx }
+  const keyIndex = new Map()
   for (const list of lists) {
-    for (const item of list || []) {
-      if (!item || !item.id) continue
-      const prev = map.get(item.id)
-      map.set(item.id, mergePair(prev, item))
+    for (const raw of list || []) {
+      if (!raw || !raw.id) continue
+      // finalize a copy so repeated merges stay idempotent
+      const { install: _old, ...rest } = raw
+      const keys = itemKeys(rest)
+      const hits = []
+      for (const k of keys) {
+        if (keyIndex.has(k)) {
+          const idx = keyIndex.get(k)
+          if (idx !== undefined && !hits.includes(idx)) hits.push(idx)
+        }
+      }
+      let target
+      if (hits.length === 0) {
+        target = { item: rest, keys: new Set(keys), idx: entries.length }
+        entries.push(target)
+      } else {
+        hits.sort((x, y) => x - y)
+        target = entries[hits[0]]
+        for (const otherIdx of hits.slice(1)) {
+          const other = entries[otherIdx]
+          if (!other) continue
+          target.item = mergePair(target.item, other.item)
+          for (const k of other.keys) {
+            target.keys.add(k)
+            keyIndex.set(k, target.idx)
+          }
+          entries[otherIdx] = null
+        }
+        target.item = mergePair(target.item, rest)
+        for (const k of keys) target.keys.add(k)
+      }
+      for (const k of target.keys) keyIndex.set(k, target.idx)
     }
   }
   const out = []
-  for (const item of map.values()) {
-    // finalize a copy so repeated merges stay idempotent
-    const { install: _old, ...rest } = item
+  for (const entry of entries) {
+    if (!entry) continue
+    const { install: _old, ...rest } = entry.item
     out.push(finalizeItem(rest))
   }
   out.sort((a, b) => (b.stars || 0) - (a.stars || 0) || String(a.name).localeCompare(String(b.name)))
@@ -352,6 +495,33 @@ async function fetchAwesome({ timeoutMs }) {
   throw lastError || new Error('awesome index unavailable')
 }
 
+async function fetchYuyu({ timeoutMs, yuyuUrls } = {}) {
+  const urls = Array.isArray(yuyuUrls) && yuyuUrls.length > 0 ? yuyuUrls : YUYU_INDEX_URLS
+  let lastError
+  for (const url of urls) {
+    try {
+      const json = await fetchJson(url, { timeoutMs })
+      const raw = Array.isArray(json && json.plugins) ? json.plugins : []
+      const items = []
+      for (const entry of raw) {
+        const item = normalizeYuyu(entry)
+        if (item) items.push(item)
+      }
+      return {
+        items,
+        meta: {
+          url,
+          total: raw.length,
+          title: cleanText(json && json.title) || '鱼鱼市场',
+        },
+      }
+    } catch (error) {
+      lastError = error
+    }
+  }
+  throw lastError || new Error('yuyu index unavailable')
+}
+
 async function fetchNpm({ timeoutMs, npmPages = 2, pageSize = 250 }) {
   const items = []
   let total
@@ -401,6 +571,9 @@ function createLibrary(options = {}) {
     npmPages: options.npmPages ?? envInt('DSH_PLUGIN_LIBRARY_NPM_PAGES', 2),
     githubPages: options.githubPages ?? envInt('DSH_PLUGIN_LIBRARY_GITHUB_PAGES', 2),
     githubToken: options.githubToken ?? process.env.GITHUB_TOKEN ?? process.env.DSH_PLUGIN_LIBRARY_GITHUB_TOKEN,
+    yuyuUrls: options.yuyuUrls
+      ?? (process.env.DSH_PLUGIN_LIBRARY_YUYU_URLS ? process.env.DSH_PLUGIN_LIBRARY_YUYU_URLS.split(',').map((s) => s.trim()).filter(Boolean) : undefined)
+      ?? YUYU_INDEX_URLS,
     logger: options.logger,
   }
 
@@ -445,7 +618,7 @@ function createLibrary(options = {}) {
   }
 
   function groupBySource(items) {
-    const out = { awesome: [], npm: [], github: [] }
+    const out = { awesome: [], yuyu: [], npm: [], github: [] }
     for (const item of items || []) {
       for (const s of item.sources || []) {
         if (out[s]) out[s].push(item)
@@ -463,6 +636,7 @@ function createLibrary(options = {}) {
       const wanted = Array.isArray(only) && only.length > 0 ? new Set(only.map(String)) : undefined
       const allJobs = [
         ['awesome', () => fetchAwesome({ timeoutMs: config.timeoutMs })],
+        ['yuyu', () => fetchYuyu({ timeoutMs: config.timeoutMs, yuyuUrls: config.yuyuUrls })],
         ['npm', () => fetchNpm({ timeoutMs: config.timeoutMs, npmPages: config.npmPages })],
         ['github', () => fetchGithub({ timeoutMs: config.timeoutMs, githubPages: config.githubPages, githubToken: config.githubToken })],
       ]
@@ -634,7 +808,7 @@ function createLibrary(options = {}) {
     return {
       ok: true,
       name: 'dsh-plugin-library',
-      version: '0.1.0',
+      version: '0.2.0',
       generatedAt,
       ageMs,
       stale: ageMs === undefined || ageMs > config.ttlMs,
@@ -649,6 +823,7 @@ function createLibrary(options = {}) {
         npmPages: config.npmPages,
         githubPages: config.githubPages,
         hasGithubToken: Boolean(config.githubToken),
+        yuyuUrls: config.yuyuUrls,
       },
     }
   }
@@ -696,15 +871,21 @@ module.exports = {
   DEFAULT_TTL_MS,
   DEFAULT_AUTO_MS,
   AWESOME_URLS,
+  YUYU_INDEX_URLS,
   parseRepo,
+  normalizeGitUrl,
+  parseGitSource,
+  gitSpec,
   inferCategory,
   normalizeAwesome,
+  normalizeYuyu,
   normalizeNpm,
   normalizeGithub,
   mergePair,
   mergeItems,
   finalizeItem,
   fetchAwesome,
+  fetchYuyu,
   fetchNpm,
   fetchGithub,
   createLibrary,

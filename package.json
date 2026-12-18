@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-library",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness 插件库：实时拉取社区插件索引（awesome / npm / GitHub topic），支持搜索、分类、兼容信息与一键安装命令。",
+  "version": "0.2.0",
+  "description": "DeepSeek Harness 插件库：实时拉取社区插件索引（鱼鱼市场 / awesome / npm / GitHub topic），支持搜索、分类、兼容信息与一键安装命令。",
   "license": "MIT",
   "main": "src/index.js",
   "type": "commonjs",

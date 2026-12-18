@@ -40,7 +40,15 @@ const SORT_OPTIONS = [
   ['name', '按名称'],
 ]
 
-const SOURCE_LABELS = { awesome: 'Awesome 索引', npm: 'npm', github: 'GitHub' }
+const SOURCE_LABELS = { awesome: 'Awesome 索引', yuyu: '鱼鱼市场', npm: 'npm', github: 'GitHub' }
+
+const SOURCE_OPTIONS = [
+  ['', '全部来源'],
+  ['yuyu', '鱼鱼市场'],
+  ['awesome', 'Awesome 索引'],
+  ['npm', 'npm'],
+  ['github', 'GitHub'],
+]
 
 function apiBase() {
   try {
@@ -158,6 +166,8 @@ function PluginCard({ item, labels }) {
     h('div', { className: 'plib-desc' }, desc),
     h('div', { className: 'plib-meta' },
       h('span', { className: 'plib-chip plib-chip-cat' }, (labels && labels[item.category]) || CATEGORY_LABELS[item.category] || item.category || '其他'),
+      item.collection && item.collection.label ? h('span', { className: 'plib-chip' }, item.collection.label) : null,
+      item.git && item.git.commit ? h('span', { className: 'plib-chip', title: item.git.path ? `子目录：${item.git.path}` : '' }, `锁定 ${String(item.git.commit).slice(0, 7)}`) : null,
       item.stars ? h('span', null, `★ ${formatNumber(item.stars)}`) : null,
       item.downloads ? h('span', null, `周下载 ${formatNumber(item.downloads)}`) : null,
       item.license ? h('span', null, item.license) : null,
@@ -179,6 +189,7 @@ function PluginLibraryPage() {
   const [qInput, setQInput] = useState('')
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
+  const [source, setSource] = useState('')
   const [sort, setSort] = useState('stars')
   const [page, setPage] = useState(1)
   const [data, setData] = useState(null)
@@ -199,6 +210,7 @@ function PluginLibraryPage() {
       const params = new URLSearchParams()
       if (opts.q) params.set('q', opts.q)
       if (opts.category) params.set('category', opts.category)
+      if (opts.source) params.set('source', opts.source)
       if (opts.sort) params.set('sort', opts.sort)
       params.set('page', String(opts.page))
       params.set('pageSize', '20')
@@ -218,8 +230,8 @@ function PluginLibraryPage() {
   }
 
   useEffect(() => {
-    load({ q, category, sort, page })
-  }, [q, category, sort, page])
+    load({ q, category, source, sort, page })
+  }, [q, category, source, sort, page])
 
   const submitSearch = (e) => {
     if (e) e.preventDefault()
@@ -233,7 +245,7 @@ function PluginLibraryPage() {
     setError('')
     try {
       await getJson(`${baseRef.current}/refresh`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
-      await load({ q, category, sort, page, force: false })
+      await load({ q, category, source, sort, page, force: false })
     } catch (e) {
       setError(String((e && e.message) || e))
     } finally {
@@ -253,7 +265,7 @@ function PluginLibraryPage() {
     h('div', { className: 'plib-head' },
       h('div', null,
         h('h2', { className: 'plib-title' }, '插件库'),
-        h('div', { className: 'plib-sub' }, '实时拉取社区插件索引：Awesome DSH Plugin · npm registry · GitHub dsh-plugin topic')
+        h('div', { className: 'plib-sub' }, '实时拉取社区插件索引：鱼鱼市场 · Awesome DSH Plugin · npm registry · GitHub dsh-plugin topic')
       ),
       h('button', { type: 'button', className: 'plib-btn plib-btn-primary', disabled: refreshing, onClick: manualRefresh }, refreshing ? '正在拉取…' : '刷新索引')
     ),
@@ -279,6 +291,9 @@ function PluginLibraryPage() {
       h('select', { className: 'plib-select', value: category, onChange: (e) => { setCategory(e.target.value); setPage(1) } },
         h('option', { value: '' }, '全部分类'),
         ...categories.map((c) => h('option', { key: c.key, value: c.key }, `${c.label} (${c.count})`))
+      ),
+      h('select', { className: 'plib-select', value: source, onChange: (e) => { setSource(e.target.value); setPage(1) } },
+        ...SOURCE_OPTIONS.map(([value, label]) => h('option', { key: value || 'all', value }, label))
       ),
       h('select', { className: 'plib-select', value: sort, onChange: (e) => { setSort(e.target.value); setPage(1) } },
         ...SORT_OPTIONS.map(([value, label]) => h('option', { key: value, value }, label))

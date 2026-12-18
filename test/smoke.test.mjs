@@ -73,6 +73,62 @@ test('normalizeNpm and normalizeGithub produce mergeable entries', () => {
   assert.equal(merged[0].category, 'remote')
 })
 
+test('normalizeYuyu maps git/npm sources, pinned commit and 鱼鱼 collections', () => {
+  const gitItem = sync.normalizeYuyu({
+    name: '@yuyu/plugin-market',
+    title: '鱼鱼插件市场',
+    description: '鱼鱼市场：独立自有的 DSH 插件市场入口',
+    homepage: 'https://fan-geo.com',
+    repository: { url: 'https://fan-geo.com/plugins-git/yuyu-plugin-market.git' },
+    metadata: { keywords: ['plugin-market'], category: 'self' },
+    versions: [{
+      version: '0.2.2',
+      publishTimestamp: 1795269230,
+      source: { type: 'git', url: 'https://fan-geo.com/plugins-git/yuyu-plugin-market.git', commit: 'cb9734aad1bd67a3ba3a39556600107a43b9a764' },
+    }],
+  })
+  assert.equal(gitItem.id, 'git:fan-geo.com/plugins-git/yuyu-plugin-market')
+  assert.equal(gitItem.repo, undefined)
+  assert.equal(gitItem.npm, undefined)
+  assert.equal(gitItem.git.commit, 'cb9734aad1bd67a3ba3a39556600107a43b9a764')
+  assert.equal(gitItem.description.zh, '鱼鱼市场：独立自有的 DSH 插件市场入口')
+  assert.equal(gitItem.collection.key, 'self')
+  assert.equal(gitItem.category, 'market')
+  const [fin] = sync.mergeItems([[gitItem]])
+  assert.equal(fin.install.command, 'dsh plugin --profile web add "https://fan-geo.com/plugins-git/yuyu-plugin-market.git#cb9734aad1bd67a3ba3a39556600107a43b9a764"')
+
+  const npmItem = sync.normalizeYuyu({
+    name: 'dsh-context',
+    title: '长上下文增强',
+    description: '上下文增强',
+    repository: { url: 'https://www.npmjs.com/package/dsh-context' },
+    metadata: { keywords: ['context'], category: 'curated' },
+    versions: [{ version: '0.87.0', source: { type: 'npm', registry: 'https://registry.npmmirror.com' }, engines: { dsh: '<0.3.0-0' } }],
+  })
+  assert.equal(npmItem.id, 'npm:dsh-context')
+  assert.equal(npmItem.npm, 'dsh-context')
+  assert.equal(npmItem.git, undefined)
+  assert.deepEqual(npmItem.engines, { dsh: '<0.3.0-0' })
+  assert.equal(npmItem.collection.key, 'curated')
+  const [finNpm] = sync.mergeItems([[npmItem]])
+  assert.equal(finNpm.install.command, 'dsh plugin --profile web add dsh-context')
+})
+
+test('mergeItems dedupes across sources by id, repo, npm name and git url', () => {
+  const a = { id: 'x/dsh-context', name: 'dsh-context', repo: 'x/dsh-context', npm: 'dsh-context', description: { en: 'ctx', zh: '' }, category: 'memory', keywords: [], sources: ['awesome'] }
+  const b = { id: 'npm:dsh-context', name: 'dsh-context', npm: 'dsh-context', description: { en: '', zh: '上下文' }, category: 'memory', keywords: [], sources: ['yuyu'], git: undefined }
+  const c = { id: 'git:fan-geo.com/plugins-git/yuyu-bot', name: 'yuyu-bot', git: { url: 'https://fan-geo.com/plugins-git/yuyu-bot.git', commit: 'abc123' }, description: { en: '', zh: '鱼鱼 Bot' }, category: 'other', keywords: [], sources: ['yuyu'] }
+  const d = { id: 'github:yuyu-bot', name: 'yuyu-bot', git: { url: 'https://fan-geo.com/plugins-git/yuyu-bot', commit: 'abc123' }, description: { en: '', zh: '' }, category: 'other', keywords: [], sources: ['awesome'] }
+  const merged = sync.mergeItems([[a], [b], [c], [d]])
+  assert.equal(merged.length, 2)
+  const ctx = merged.find((i) => i.name === 'dsh-context')
+  assert.deepEqual(ctx.sources.sort(), ['awesome', 'yuyu'])
+  assert.equal(ctx.description.zh, '上下文')
+  const bot = merged.find((i) => i.name === 'yuyu-bot')
+  assert.deepEqual(bot.sources.sort(), ['awesome', 'yuyu'])
+  assert.equal(bot.install.command, 'dsh plugin --profile web add "https://fan-geo.com/plugins-git/yuyu-bot.git#abc123"')
+})
+
 test('query filters, sorts and paginates cached state', async () => {
   const library = createLibrary({ home: process.cwd() + '/.cache-test' })
   library._setStateForTest({

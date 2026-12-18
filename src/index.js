@@ -61,7 +61,7 @@ function apply(ctx, config = {}) {
         const query = url.searchParams
 
         if (req.method === 'GET' && pathname.endsWith('/plugin-library/api/health')) {
-          sendJson(res, 200, { ok: true, name: 'dsh-plugin-library', version: '0.1.0' })
+          sendJson(res, 200, { ok: true, name: 'dsh-plugin-library', version: '0.2.0' })
           return
         }
 
